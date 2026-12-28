@@ -1,4 +1,3 @@
-
 import json
 import math
 from pathlib import Path
@@ -8,13 +7,28 @@ HISTORY_FILE = Path("history.json")
 
 
 def load_history():
-    """Load saved calculations from the history file."""
-    if HISTORY_FILE.exists():
-        try:
-            with open(HISTORY_FILE, "r", encoding="utf-8") as file:
-                return json.load(file)
-        except (json.JSONDecodeError, OSError):
-            return []
+    """Load saved history, keeping a copy of the file if it is damaged."""
+    if not HISTORY_FILE.exists():
+        return []
+
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as file:
+            saved = json.load(file)
+    except OSError:
+        # Stop here, because carrying on could overwrite a good file.
+        raise SystemExit(f"Could not open {HISTORY_FILE}. Check it and try again.")
+    except ValueError:
+        # The file is not valid JSON.
+        saved = None
+
+    if isinstance(saved, list):
+        return saved
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = HISTORY_FILE.with_name(f"history.damaged-{timestamp}.json")
+    HISTORY_FILE.replace(backup)
+    print("Your saved history could not be read.")
+    print(f"The damaged file was kept as {backup.name}.")
     return []
 
 
@@ -28,16 +42,23 @@ def get_number(prompt):
     """Ask the user for a valid number."""
     while True:
         try:
-            return float(input(prompt))
+            number = float(input(prompt))
         except ValueError:
             print("Invalid input. Please enter a number.")
+            continue
+
+        # float() also accepts "nan" and "inf", which are not usable numbers.
+        if math.isfinite(number):
+            return number
+
+        print("Invalid input. Please enter a number.")
 
 
 def format_number(number):
     """Display whole numbers without unnecessary decimal places."""
     if number.is_integer():
         return str(int(number))
-    return f"{number:.6g}"
+    return f"{number:.10g}"
 
 
 def record_calculation(history, expression, result):
@@ -78,10 +99,18 @@ def calculate_basic(operation, symbol):
         except OverflowError:
             print("Error: The result is too large.")
             return
-
-        if not math.isfinite(result):
-            print("Error: The result is not a finite number.")
+        except ZeroDivisionError:
+            print("Error: Zero cannot be raised to a negative power.")
             return
+
+        # For example, (-8) ** 0.5 has no real answer.
+        if isinstance(result, complex):
+            print("Error: The result is not a real number.")
+            return
+
+    if not math.isfinite(result):
+        print("Error: The result is too large.")
+        return
 
     expression = (
         f"{format_number(first)} {symbol} "
@@ -111,6 +140,10 @@ def calculate_percentage():
     percentage = get_number("Enter the percentage: ")
 
     result = number * percentage / 100
+
+    if not math.isfinite(result):
+        print("Error: The result is too large.")
+        return
 
     expression = (
         f"{format_number(percentage)}% of "
@@ -177,10 +210,13 @@ def display_menu():
     print("=" * 45)
 
 
-history = load_history()
+history = []
 
 
 def main():
+    global history
+    history = load_history()
+
     print("Welcome to SmartCalc!")
 
     while True:
